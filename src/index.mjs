@@ -15,6 +15,21 @@ const GEMINI_API = process.env.GEMINI_API || "https://generativelanguage.googlea
 const GEMINI_DELAY_MS = Number(process.env.GEMINI_DELAY_MS ?? 6500);   // ~9 requests/min: friendly to free-tier limits
 const MAX_PAGES_PER_REPO = 20; // up to 2,000 issue records per repository per run
 const focusSet = new Set((cfg.focusRepos || []).map((r) => r.toLowerCase()));
+// Per-repo watch mode:
+//   "all"     every newly opened issue (fast lane: repos where maintainers answer outsiders)
+//   "labeled" only issues carrying a beginner/help-wanted label, including old issues that get
+//             labeled later (quiet lane: slow or crowded repos, you only see maintainer-approved work)
+//   "scored"  legacy keyword/AI scoring path
+const modeOf = (repo) => (cfg.repoModes || {})[repo] || (cfg.notifyAllNewIssues ? "all" : "scored");
+const beginnerSet = new Set(cfg.beginnerLabels.map((l) => l.toLowerCase()));
+const labelNames = (i) => i.labels.map((l) => (typeof l === "string" ? l : l.name).toLowerCase());
+const isBeginner = (i) => labelNames(i).some((l) => beginnerSet.has(l));
+// Noise that is never worth an e-mail, whatever the mode.
+const skipIssue = (i) =>
+  i.state === "closed" ||
+  i.user?.type === "Bot" ||
+  !!(i.assignee || (i.assignees && i.assignees.length)) ||
+  labelNames(i).some((l) => cfg.excludeLabels.includes(l));
 
 const PROFILE = `Full-stack developer, 2026 CS grad. Strong: Go (Gin), TypeScript/Node, React/Next.js/SvelteKit,
 Docker, Kubernetes basics, GraphQL, WebSockets, Redis, Postgres, MongoDB, AWS, Cloudflare Workers, CI/webhooks.
@@ -46,17 +61,17 @@ function loadState() {
 // - "gone":  repo renamed/deleted/blocked -> permanent, skip it (does not block the run)
 // - "error": rate limit / network / 5xx -> transient, the run is marked incomplete
 async function fetchRepo(repo, sinceMs, oldEtag) {
+  const mode = modeOf(repo);
+  const byCreated = mode === "all";
   const out = [];
   let etag = null;
   try {
-    // state=all is intentional: an issue opened and closed between polls must
-    // still be reported. Sorting by created_at makes pagination a durable
-    // catch-up scan rather than relying on updated_at or only open issues.
+    // Open issues only: an issue that is already closed is not something you can pick up.
+    // "all" mode pages by created_at, "labeled"/"scored" by updated_at (a late label bumps updated_at).
     for (let page = 1; page <= MAX_PAGES_PER_REPO; page++) {
       const headers = page === 1 && oldEtag ? { "If-None-Match": oldEtag } : {};
-      const sort = cfg.notifyAllNewIssues ? "created" : "updated";
-      const issueState = cfg.notifyAllNewIssues ? "all" : "open";
-      const res = await gh(`/repos/${repo}/issues?state=${issueState}&sort=${sort}&direction=desc&per_page=100&page=${page}`, headers);
+      const sort = byCreated ? "created" : "updated";
+      const res = await gh(`/repos/${repo}/issues?state=open&sort=${sort}&direction=desc&per_page=100&page=${page}`, headers);
       if (res.status === 304) return { kind: "same" };
       if ([404, 410, 451].includes(res.status)) { console.warn(`! ${repo}: HTTP ${res.status} (missing/renamed/blocked) - run "npm run validate"`); return { kind: "gone" }; }
       if (!res.ok) { console.warn(`! ${repo}: HTTP ${res.status}`); return { kind: "error" }; }
@@ -64,15 +79,14 @@ async function fetchRepo(repo, sinceMs, oldEtag) {
       const items = await res.json();
       for (const i of items) {
         if (i.pull_request) continue;
-        // In fast-notification mode, only newly created issues are relevant.
-        if (cfg.notifyAllNewIssues) {
-          if (Date.parse(i.created_at) >= sinceMs) out.push({ ...i, repo });
+        if (byCreated) {
+          if (Date.parse(i.created_at) >= sinceMs) out.push({ ...i, repo, mode });
         } else if (Date.parse(i.updated_at) >= sinceMs && i.comments <= cfg.maxComments) {
-          out.push({ ...i, repo });
+          if (mode !== "labeled" || isBeginner(i)) out.push({ ...i, repo, mode });
         }
       }
       const last = items[items.length - 1];
-      const pageTimestamp = last ? Date.parse(cfg.notifyAllNewIssues ? last.created_at : last.updated_at) : 0;
+      const pageTimestamp = last ? Date.parse(byCreated ? last.created_at : last.updated_at) : 0;
       if (items.length < 100 || !last || pageTimestamp < sinceMs) {
         return { kind: "ok", issues: out, etag };
       }
@@ -170,7 +184,7 @@ const ago = (iso) => {
 function renderEmail(matches) {
   const rows = matches.map((m) => `
     <div style="border:1px solid ${m.focus ? "#d4a017" : "#ddd"};border-radius:8px;padding:12px;margin:10px 0;font-family:sans-serif">
-      <div style="color:#666;font-size:12px">${m.focus ? "⭐ FOCUS · " : ""}${esc(m.repo)} · #${m.number} · opened ${ago(m.created_at)} · match ${m.finalScore}</div>
+      <div style="color:#666;font-size:12px">${m.focus ? "⭐ FOCUS · " : ""}${m.beginner ? "🌱 beginner label · " : ""}${m.mode === "labeled" ? "🏷 maintainer-labeled · " : ""}${esc(m.repo)} · #${m.number} · opened ${ago(m.created_at)} · ${m.comments} comment${m.comments === 1 ? "" : "s"}</div>
       <a href="${m.html_url}" style="font-size:16px;font-weight:600;color:#0969da;text-decoration:none">${esc(m.title)}</a>
       <div style="margin:6px 0">${m.labels.map((l) => `<span style="background:#eef;border-radius:10px;padding:2px 8px;font-size:11px;margin-right:4px">${esc(typeof l === "string" ? l : l.name)}</span>`).join("")}</div>
       ${m.claimed ? `<div style="font-size:12px;color:#b45309">⚠ Someone may have already asked to work on this - read the comments first.</div>` : ""}
@@ -230,12 +244,14 @@ async function main() {
   let aiCalls = 0;
   for (const issue of all) {
     if (seen.has(issue.id) || judged[issue.id] === issue.updated_at) continue;
-    if (cfg.notifyAllNewIssues) {
-      // This mode is intentionally unfiltered: every newly opened issue in the
-      // selected repositories is useful as an immediate heads-up.
+    if (issue.mode === "all" || issue.mode === "labeled") {
+      if (skipIssue(issue)) { judged[issue.id] = issue.updated_at; continue; }
       const focus = focusSet.has(issue.repo.toLowerCase());
+      const beginner = isBeginner(issue);
+      const claimed = await looksClaimed(issue);
       seen.add(issue.id);
-      matches.push({ ...issue, why: [], ai: null, focus, claimed: false, finalScore: 0, rank: 0 });
+      const rank = (focus ? 2 : 0) + (beginner ? 3 : 0) - (claimed ? 3 : 0);
+      matches.push({ ...issue, why: [], ai: null, focus, beginner, claimed, finalScore: rank, rank });
       continue;
     }
 
