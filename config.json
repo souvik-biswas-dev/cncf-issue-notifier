@@ -8,16 +8,10 @@
   "maxAiPerRun": 8,
   "claimCheck": true,
   "focusRepos": [
-    "kubernetes/kubectl",
     "open-telemetry/opentelemetry-collector",
     "fluxcd/flux2",
     "grafana/grafana",
-    "kyverno/kyverno",
-    "prometheus/prometheus",
-    "containerd/containerd",
-    "helm/helm",
-    "envoyproxy/envoy",
-    "istio/istio"
+    "cortexproject/cortex"
   ],
   "skillKeywords": [
     "golang",
@@ -114,16 +108,42 @@
     "first-timers-only"
   ],
   "repos": [
-    "kubernetes/kubectl",
     "open-telemetry/opentelemetry-collector",
     "fluxcd/flux2",
     "grafana/grafana",
+    "istio/istio",
     "kyverno/kyverno",
     "prometheus/prometheus",
+    "envoyproxy/envoy",
+    "kubernetes/kubectl",
     "containerd/containerd",
     "helm/helm",
-    "envoyproxy/envoy",
-    "istio/istio"
+    "open-policy-agent/gatekeeper",
+    "cortexproject/cortex",
+    "envoyproxy/gateway",
+    "kubernetes-sigs/kind",
+    "podman-container-tools/podman",
+    "kubernetes-sigs/kustomize",
+    "linkerd/linkerd2"
   ],
-  "notifyAllNewIssues": true
+  "notifyAllNewIssues": true,
+  "repoModes": {
+    "open-telemetry/opentelemetry-collector": "all",
+    "fluxcd/flux2": "all",
+    "grafana/grafana": "all",
+    "istio/istio": "all",
+    "kyverno/kyverno": "labeled",
+    "prometheus/prometheus": "labeled",
+    "envoyproxy/envoy": "labeled",
+    "kubernetes/kubectl": "labeled",
+    "containerd/containerd": "labeled",
+    "helm/helm": "labeled",
+    "open-policy-agent/gatekeeper": "all",
+    "cortexproject/cortex": "all",
+    "envoyproxy/gateway": "all",
+    "kubernetes-sigs/kind": "all",
+    "podman-container-tools/podman": "all",
+    "kubernetes-sigs/kustomize": "all",
+    "linkerd/linkerd2": "all"
+  }
 }

@@ -1,6 +1,6 @@
 # CNCF Issue Notifier (focused v3)
 
-A small GitHub Actions service that watches **10 selected repositories** and emails you every newly opened issue it sees. It polls every **5 minutes** (GitHub Actions' minimum scheduled interval), uses the built-in `GITHUB_TOKEN`, and persists deduplication state through the Actions cache.
+A small GitHub Actions service that watches **10 selected repositories** and emails you the issues worth acting on. It polls every **5 minutes** (GitHub Actions' minimum scheduled interval), uses the built-in `GITHUB_TOKEN`, and persists deduplication state through the Actions cache.
 
 > **Timing:** this is polling, not a GitHub webhook. GitHub may delay scheduled workflow runs, so an email is not guaranteed to arrive within exactly five minutes. Use **Actions → CNCF issue notifier → Run workflow** for an immediate manual check.
 
@@ -21,15 +21,43 @@ A small GitHub Actions service that watches **10 selected repositories** and ema
 
 **Kubernetes SIG CLI note:** `kubernetes/kubectl` is the kubectl issue tracker/mirror. Its repository notes that code changes are submitted to `kubernetes/kubernetes`; the monitor watches the kubectl issue tracker specifically.
 
-## What this version does
+## What this version does (v3.1: two lanes)
 
-- Checks the ten repositories every five minutes.
-- Emails every newly opened issue found in those repositories; it does not hide issues based on labels, assignees, comment count, keyword score, or AI score.
-- Ignores edits to older issues, so an old issue becoming active does not look like a newly raised issue.
-- Deduplicates notifications using `state.json`, restored/saved by GitHub Actions cache. Each run scans all issue states (including issues closed between polls), paginates back to the last successful checkpoint, and does not advance that checkpoint if a repository fetch or email delivery fails.
-- Uses conditional ETag requests to reduce GitHub API usage when a repository has not changed. Catch-up scans can read up to 2,000 issue records per repository per run; if that safety limit is reached, the run retries the same time window instead of silently skipping it.
-- Supports manual runs from the Actions tab, including an optional test-email mode that does not scan issues or modify notification state.
-- Keeps the previous optional scoring/AI code available if `notifyAllNewIssues` is later changed to `false`.
+Each repo has a watch mode in `config.json` -> `repoModes`:
+
+| Mode | You get an email for | Used for |
+|---|---|---|
+| `all` | every newly opened issue | repos where maintainers respond to outside contributors (OpenTelemetry, Flux, Grafana, Istio trial) |
+| `labeled` | only issues with a beginner / help-wanted label, **including old issues that get labeled later** | crowded or slow repos (kubectl, containerd, Helm, Kyverno, Prometheus, Envoy): you only see maintainer-approved work |
+
+In both modes the notifier skips closed issues, bot-authored issues, assigned issues and `excludeLabels`, flags issues where someone already asked to work on them, and ranks focus repos and beginner-labeled issues first. Emails show comment counts and badges.
+
+- Polls every 5 minutes, dedupes through `state.json` in the Actions cache, uses ETags, and never advances the checkpoint after a failed fetch or email.
+- Manual runs and a test-email mode are available from the Actions tab.
+- The older keyword/AI scoring path still exists for repos set to `scored`.
+
+### Alternatives (added next to the quiet-lane repos)
+
+| Original | Alternative | Why |
+|---|---|---|
+| Kyverno | `open-policy-agent/gatekeeper` | Same policy-engine space, Go |
+| Prometheus | `cortexproject/cortex` | Prometheus-based, you already have a PR there |
+| Envoy | `envoyproxy/gateway` | Same ecosystem but Go instead of C++ |
+| kubectl | `kubernetes-sigs/kind` | Local-cluster tool like minikube, Go |
+| containerd | `podman-container-tools/podman` | Container runtime, you already have a PR there |
+| Helm | `kubernetes-sigs/kustomize` | Same job (manifest management), Go |
+| Istio | `linkerd/linkerd2` | Service mesh alternative |
+
+They start in `all` mode. If one floods your inbox, set it to `labeled` in `repoModes`; run `npm run health` to compare them with the originals.
+
+### Choosing repos with data
+
+```bash
+GITHUB_TOKEN="$(gh auth token)" npm run health            # all configured repos
+GITHUB_TOKEN="$(gh auth token)" npm run health -- owner/repo   # any repo
+```
+
+Shows, per repo, how many outside-contributor PRs were merged in 90 days, the median time-to-merge, and how many outside PRs are rotting open. Promote a repo to `all` when it merges outsiders quickly; demote it to `labeled` when PRs sit for weeks.
 
 ## Required GitHub setup
 
@@ -68,7 +96,7 @@ GITHUB_TOKEN="$(gh auth token)" npm run validate
 
 ## Change the monitored repositories
 
-Edit the `repos` array in `config.json`. Keep entries in `owner/repository` format. The `focusRepos` array only controls the focus marker in email; `notifyAllNewIssues: true` controls the all-new-issues behavior.
+Edit `repos` and `repoModes` in `config.json` (`owner/repository` format). `focusRepos` only controls the star marker and ranking in email.
 
 ## Runtime versions
 
@@ -78,7 +106,7 @@ Edit the `repos` array in `config.json`. Keep entries in `owner/repository` form
 ## Important limitations
 
 - GitHub Actions schedules are best-effort and may start late, especially during periods of high GitHub load. Five minutes is the minimum supported schedule interval, not a delivery-time guarantee.
-- The notifier queries `state=all`, so issues closed before the next poll can still be reported. It cannot report an issue that is deleted or made inaccessible before GitHub exposes it to the API.
+- Only open issues are fetched. An issue opened and closed between two polls is not reported (nothing to pick up anyway).
 - The first run checks the last 60 minutes (`firstRunLookbackMinutes`). Later runs use the saved last-successful-run timestamp with a two-minute overlap. After a longer outage, the notifier catches up from that checkpoint instead of truncating history to six hours.
 - Do not commit Gmail credentials or personal access tokens. Use GitHub Actions secrets.
 
