@@ -12,7 +12,6 @@ A small GitHub Actions service that watches **10 selected repositories** and ema
 | OpenTelemetry Collector | [`open-telemetry/opentelemetry-collector`](https://github.com/open-telemetry/opentelemetry-collector) |
 | Flux | [`fluxcd/flux2`](https://github.com/fluxcd/flux2) |
 | Grafana | [`grafana/grafana`](https://github.com/grafana/grafana) |
-| Kyverno | [`kyverno/kyverno`](https://github.com/kyverno/kyverno) |
 | Prometheus | [`prometheus/prometheus`](https://github.com/prometheus/prometheus) |
 | containerd | [`containerd/containerd`](https://github.com/containerd/containerd) |
 | Helm | [`helm/helm`](https://github.com/helm/helm) |
@@ -28,7 +27,7 @@ Each repo has a watch mode in `config.json` -> `repoModes`:
 | Mode | You get an email for | Used for |
 |---|---|---|
 | `all` | every newly opened issue | repos where maintainers respond to outside contributors (OpenTelemetry, Flux, Grafana, Istio trial) |
-| `labeled` | only issues with a beginner / help-wanted label, **including old issues that get labeled later** | crowded or slow repos (kubectl, containerd, Helm, Kyverno, Prometheus, Envoy): you only see maintainer-approved work |
+| `labeled` | only issues with a beginner / help-wanted label, **including old issues that get labeled later** | crowded or slow repos (kubectl, containerd, Helm, Prometheus, Envoy): you only see maintainer-approved work |
 
 In both modes the notifier skips closed issues, bot-authored issues, assigned issues and `excludeLabels`, flags issues where someone already asked to work on them, and ranks focus repos and beginner-labeled issues first. Emails show comment counts and badges.
 
@@ -40,7 +39,6 @@ In both modes the notifier skips closed issues, bot-authored issues, assigned is
 
 | Original | Alternative | Why |
 |---|---|---|
-| Kyverno | `open-policy-agent/gatekeeper` | Same policy-engine space, Go |
 | Prometheus | `cortexproject/cortex` | Prometheus-based, you already have a PR there |
 | Envoy | `envoyproxy/gateway` | Same ecosystem but Go instead of C++ |
 | kubectl | `kubernetes-sigs/kind` | Local-cluster tool like minikube, Go |
